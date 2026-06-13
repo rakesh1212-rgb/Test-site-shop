@@ -1,0 +1,954 @@
+<html lang="en"><head>
+<!-- Playables SDK -->
+<script>// Playables SDK v1.0.0
+// Game lifecycle bridge: rAF-based game-ready detection + event communication
+(function() {
+  'use strict';
+
+  // Idempotency: skip if already initialized (e.g., server-side injection
+  // followed by client-side inject-javascript via the Bloks webview component).
+  if (window.playablesSDK) return;
+
+  var HANDLER_NAME = 'playablesGameEventHandler';
+  var ANDROID_BRIDGE_NAME = '_MetaPlayablesBridge';
+  var RAF_FRAME_THRESHOLD = 3;
+
+  var gameReadySent = false;
+  var firstInteractionSent = false;
+  var errorSent = false;
+  var frameCount = 0;
+  var originalRAF = window.requestAnimationFrame;
+
+  // --- Transport Layer ---
+
+  function hasIOSBridge() {
+    return !!(window.webkit &&
+              window.webkit.messageHandlers &&
+              window.webkit.messageHandlers[HANDLER_NAME]);
+  }
+
+  function hasAndroidBridge() {
+    return !!(window[ANDROID_BRIDGE_NAME] &&
+              typeof window[ANDROID_BRIDGE_NAME].postEvent === 'function');
+  }
+
+  function isInIframe() {
+    return !!(window.parent && window.parent !== window);
+  }
+
+  function sendEvent(eventName, payload) {
+    var message = {
+      type: eventName,
+      payload: payload || {},
+      timestamp: Date.now()
+    };
+
+    if (hasIOSBridge()) {
+      try {
+        window.webkit.messageHandlers[HANDLER_NAME].postMessage(message);
+      } catch (e) { /* ignore */ }
+      return;
+    }
+
+    if (hasAndroidBridge()) {
+    try {
+      var p = payload || {};
+      p.__secureToken = window.__fbAndroidBridgeAuthToken || '';
+      p.timestamp = message.timestamp;
+      window[ANDROID_BRIDGE_NAME].postEvent(
+        eventName,
+        JSON.stringify(p)
+      );
+    } catch (e) { /* ignore */ }
+    return;
+  }
+
+    if (isInIframe()) {
+      try {
+        window.parent.postMessage(message, '*');
+      } catch (e) { /* ignore */ }
+      return;
+    }
+  }
+
+  // --- rAF Game-Ready Detection ---
+
+  function onFrame() {
+    if (gameReadySent) return;
+
+    frameCount++;
+    if (frameCount >= RAF_FRAME_THRESHOLD) {
+      gameReadySent = true;
+      sendEvent('game_ready', {
+        frame_count: frameCount,
+        detected_at: Date.now()
+      });
+      return;
+    }
+
+    originalRAF.call(window, onFrame);
+  }
+
+  if (originalRAF) {
+    window.requestAnimationFrame = function(callback) {
+      if (!gameReadySent) {
+        return originalRAF.call(window, function(timestamp) {
+          frameCount++;
+          if (frameCount >= RAF_FRAME_THRESHOLD && !gameReadySent) {
+            gameReadySent = true;
+            sendEvent('game_ready', {
+              frame_count: frameCount,
+              detected_at: Date.now()
+            });
+          }
+          callback(timestamp);
+        });
+      }
+      return originalRAF.call(window, callback);
+    };
+  }
+
+  // --- First User Interaction Detection ---
+
+  function setupFirstInteractionDetection() {
+    var events = ['touchstart', 'mousedown', 'keydown'];
+
+    function onFirstInteraction() {
+      if (firstInteractionSent) return;
+      firstInteractionSent = true;
+      sendEvent('user_interaction_start', null);
+
+      for (var i = 0; i < events.length; i++) {
+        document.removeEventListener(events[i], onFirstInteraction, true);
+      }
+    }
+
+    for (var i = 0; i < events.length; i++) {
+      document.addEventListener(events[i], onFirstInteraction, true);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupFirstInteractionDetection);
+  } else {
+    setupFirstInteractionDetection();
+  }
+
+  // --- Auto Error Capture ---
+
+  window.addEventListener('error', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    sendEvent('error', {
+      message: event.message || 'Unknown error',
+      source: event.filename || '',
+      lineno: event.lineno || 0,
+      colno: event.colno || 0,
+      auto_captured: true
+    });
+  });
+
+  window.addEventListener('unhandledrejection', function(event) {
+    if (errorSent) return;
+    errorSent = true;
+    var reason = event.reason;
+    sendEvent('error', {
+      message: (reason instanceof Error) ? reason.message : String(reason),
+      type: 'unhandled_promise_rejection',
+      auto_captured: true
+    });
+  });
+
+  // --- Public API ---
+
+  window.playablesSDK = {
+    complete: function(score) {
+      sendEvent('game_ended', {
+        score: score,
+        completed: true
+      });
+    },
+
+    error: function(message) {
+      if (errorSent) return;
+      errorSent = true;
+      sendEvent('error', {
+        message: message || 'Unknown error',
+        auto_captured: false
+      });
+    },
+
+    sendEvent: function(eventName, payload) {
+      if (!eventName || typeof eventName !== 'string') return;
+      sendEvent(eventName, payload);
+    }
+  };
+
+  // Kick off rAF detection in case no game code calls rAF immediately
+  if (originalRAF) {
+    originalRAF.call(window, onFrame);
+  }
+})();</script>
+<!-- PLAYABLE_TOUCH_PATCH_V1 --><script>
+(function() {
+  if (window.__playableTouchPatchInstalled) return;
+  window.__playableTouchPatchInstalled = true;
+  var origAdd = EventTarget.prototype.addEventListener;
+  var blockedTypes = { touchstart: 1, touchmove: 1, wheel: 1 };
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    if (blockedTypes[type]) {
+      if (options === undefined || options === null) {
+        options = { passive: true };
+      } else if (typeof options === 'boolean') {
+        options = { capture: options, passive: true };
+      } else {
+        options = Object.assign({}, options, { passive: true });
+      }
+    }
+    return origAdd.call(this, type, listener, options);
+  };
+})();
+</script><script>window.Intl=window.Intl||{};Intl.t=function(s){return(Intl._locale&&Intl._locale[s])||s;};</script>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MINAL — Essentials, Elevated</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap');
+:root{
+  --bg:#fcfcfa;
+  --bg-2:#f5f3ef;
+  --text:#1a1a18;
+  --text-2:#73716c;
+  --border:#e8e3d9;
+  --accent:#c7b8a6;
+  --shadow:0 20px 60px rgba(0,0,0,.08);
+}
+html.dark{
+  --bg:#0f0f0e;
+  --bg-2:#171614;
+  --text:#f1ede6;
+  --text-2:#a2a09a;
+  --border:#26251f;
+  --shadow:0 20px 60px rgba(0,0,0,.6);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:'Inter',-apple-system,BlinkMacSystemFont,'SF Pro',system-ui,sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+  transition:background .3s,color .3s;
+  overflow-x:hidden;
+}
+a{color:inherit;text-decoration:none}
+button{font-family:inherit;color:inherit}
+img{display:block;max-width:100%}
+
+.header{
+  position:sticky;top:0;z-index:40;
+  background:color-mix(in srgb, var(--bg) 80%, transparent);
+  backdrop-filter:saturate(180%) blur(16px);
+  -webkit-backdrop-filter:saturate(180%) blur(16px);
+  border-bottom:1px solid var(--border);
+}
+.header-inner{
+  max-width:1440px;margin:0 auto;padding:0 20px;height:68px;
+  display:grid;grid-template-columns:1fr auto 1fr;align-items:center;
+}
+.logo{font-size:1.5rem;font-weight:500;letter-spacing:.22em;text-align:center}
+.header-actions{display:flex;align-items:center;gap:14px;justify-self:end}
+.icon-btn{
+  background:none;border:none;cursor:pointer;padding:8px;border-radius:12px;
+  color:var(--text);opacity:.85;transition:all .2s;display:grid;place-items:center;position:relative;
+}
+.icon-btn:hover{opacity:1;background:var(--bg-2)}
+.cart-count{
+  position:absolute;top:2px;right:2px;background:var(--text);color:var(--bg);
+  font-size:10px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;
+  display:grid;place-items:center;font-weight:600;transform:scale(0);transition:transform .25s cubic-bezier(.34,1.56,.64,1);
+}
+.cart-count.show{transform:scale(1)}
+.cart-count.bump{animation:bump .4s}
+@keyframes bump{0%{transform:scale(1)}50%{transform:scale(1.35)}100%{transform:scale(1)}}
+
+.search-wrap{max-width:1440px;margin:0 auto;padding:0 20px;height:0;overflow:hidden;transition:all .3s}
+.search-wrap.open{height:54px;padding-bottom:10px}
+.search-wrap input{
+  width:100%;height:44px;padding:0 18px;border:1px solid var(--border);
+  border-radius:999px;background:var(--bg-2);font-size:.95rem;outline:none;color:var(--text);
+}
+.search-wrap input:focus{border-color:var(--text);background:var(--bg)}
+
+.hero{max-width:1440px;margin:0 auto;padding:88px 20px 64px;text-align:center}
+.hero h1{
+  font-size:clamp(3.2rem,11vw,6.5rem);font-weight:300;letter-spacing:-.02em;line-height:.9;margin-bottom:22px;
+}
+.hero p{font-size:1.06rem;color:var(--text-2);max-width:540px;margin:0 auto 36px;font-weight:400}
+.btn{
+  appearance:none;border:none;cursor:pointer;padding:14px 28px;border-radius:999px;
+  font-size:.95rem;font-weight:500;letter-spacing:.01em;transition:all .25s;display:inline-flex;align-items:center;gap:8px;
+}
+.btn-primary{background:var(--text);color:var(--bg)}
+.btn-primary:hover{transform:translateY(-1px);opacity:.92}
+.btn-ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+.btn-ghost:hover{background:var(--bg-2)}
+
+.categories{max-width:1440px;margin:0 auto;padding:0 20px 22px}
+.chips{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding:2px}
+.chips::-webkit-scrollbar{display:none}
+.chip{
+  flex:0 0 auto;padding:9px 18px;border:1px solid var(--border);border-radius:999px;
+  background:transparent;font-size:.9rem;color:var(--text-2);cursor:pointer;transition:all .2s;white-space:nowrap;
+}
+.chip.active,.chip:hover{background:var(--text);color:var(--bg);border-color:var(--text)}
+
+.products-section{max-width:1440px;margin:0 auto;padding:10px 20px 20px}
+.product-grid{
+  display:grid;grid-template-columns:repeat(2,1fr);gap:1px;background:var(--border);
+  border:1px solid var(--border);border-radius:14px;overflow:hidden;
+}
+@media(min-width:768px){.product-grid{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:1100px){.product-grid{grid-template-columns:repeat(4,1fr)}}
+.product-card{background:var(--bg);position:relative;cursor:pointer;display:flex;flex-direction:column;transition:background .2s}
+.product-image-wrap{position:relative;aspect-ratio:4/5;overflow:hidden;background:var(--bg-2)}
+.product-image-wrap img{width:100%;height:100%;object-fit:cover;transition:transform .7s cubic-bezier(.2,.8,.2,1)}
+.product-card:hover .product-image-wrap img{transform:scale(1.05)}
+.quick-add{
+  position:absolute;bottom:12px;right:12px;background:var(--bg);border:1px solid var(--border);
+  width:38px;height:38px;border-radius:50%;display:grid;place-items:center;opacity:0;transform:translateY(8px);
+  transition:all .25s;box-shadow:0 6px 16px rgba(0,0,0,.08);
+}
+@media(hover:hover){.product-card:hover .quick-add{opacity:1;transform:translateY(0)}}
+@media(hover:none){.quick-add{opacity:1;transform:none}}
+.quick-add:hover{background:var(--text);color:var(--bg);border-color:var(--text)}
+.product-info{padding:16px 14px 18px;display:flex;justify-content:space-between;gap:10px}
+.product-name{font-size:.94rem;font-weight:420;letter-spacing:.01em}
+.product-price{font-size:.9rem;color:var(--text-2);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:0;pointer-events:none;transition:opacity .3s;z-index:50}
+.overlay.show{opacity:1;pointer-events:auto}
+.drawer{
+  position:fixed;top:0;right:0;height:100dvh;width:min(460px,100%);background:var(--bg);z-index:60;
+  transform:translateX(103%);transition:transform .5s cubic-bezier(.2,.8,.2,1);display:flex;flex-direction:column;box-shadow:var(--shadow);
+}
+.drawer.open{transform:translateX(0)}
+.drawer-left{right:auto;left:0;transform:translateX(-103%);width:min(340px,88%)}
+.drawer-header{display:flex;align-items:center;justify-content:space-between;padding:20px;border-bottom:1px solid var(--border);flex:0 0 auto}
+.drawer-title{font-size:1.08rem;font-weight:500;letter-spacing:.01em}
+.drawer-body{flex:1 1 auto;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:24px 22px}
+.drawer-footer{padding:20px 22px;border-top:1px solid var(--border);background:var(--bg)}
+
+.product-drawer-img{width:100%;aspect-ratio:4/5;background:var(--bg-2);border-radius:12px;overflow:hidden;margin-bottom:24px}
+.product-drawer-img img{width:100%;height:100%;object-fit:cover}
+.pd-name{font-size:1.4rem;font-weight:450;margin-bottom:6px}
+.pd-price{font-size:1.05rem;color:var(--text-2);margin-bottom:14px;font-variant-numeric:tabular-nums}
+.pd-desc{color:var(--text-2);font-size:.95rem;margin-bottom:22px;line-height:1.6}
+.option-label{font-size:.85rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-2);margin-bottom:10px;font-weight:500}
+.size-selector{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px}
+.size-btn{min-width:46px;padding:10px 12px;border:1px solid var(--border);background:transparent;border-radius:10px;font-size:.92rem;cursor:pointer;transition:all .2s}
+.size-btn.active{background:var(--text);color:var(--bg);border-color:var(--text)}
+.qty-row{display:flex;align-items:center;justify-content:space-between;margin:22px 0}
+.qty-selector{display:flex;align-items:center;gap:14px}
+.qty-btn{width:38px;height:38px;border-radius:50%;border:1px solid var(--border);background:transparent;display:grid;place-items:center;cursor:pointer;transition:all .2s}
+.qty-btn:hover{background:var(--bg-2)}
+.qty-value{min-width:24px;text-align:center;font-variant-numeric:tabular-nums;font-weight:500}
+
+.cart-items{display:flex;flex-direction:column;gap:20px}
+.cart-item{display:grid;grid-template-columns:76px 1fr auto;gap:14px;align-items:start}
+.cart-item-img{width:76px;aspect-ratio:1;background:var(--bg-2);border-radius:10px;overflow:hidden}
+.cart-item-img img{width:100%;height:100%;object-fit:cover}
+.cart-item-details h4{font-size:.96rem;font-weight:480;margin-bottom:4px}
+.cart-item-meta{font-size:.85rem;color:var(--text-2)}
+.cart-item-remove{background:none;border:none;color:var(--text-2);cursor:pointer;padding:4px;margin-top:6px;font-size:.8rem;text-decoration:underline;text-underline-offset:2px}
+.cart-item-price{font-size:.94rem;font-variant-numeric:tabular-nums;font-weight:500}
+.cart-empty{text-align:center;padding:80px 20px;color:var(--text-2)}
+.cart-empty svg{opacity:.4;margin-bottom:16px}
+.subtotal{display:flex;justify-content:space-between;margin-bottom:16px;font-size:1.02rem}
+.subtotal-value{font-weight:600;font-variant-numeric:tabular-nums}
+
+.features{max-width:1440px;margin:90px auto 0;padding:0 20px;display:grid;gap:1px;background:var(--border);border:1px solid var(--border);border-left:none;border-right:none}
+@media(min-width:720px){.features{grid-template-columns:repeat(3,1fr)}}
+.feature{background:var(--bg);padding:30px 20px;text-align:center}
+.feature h3{font-size:.96rem;font-weight:520;margin-bottom:6px;letter-spacing:.01em}
+.feature p{font-size:.89rem;color:var(--text-2)}
+
+.footer{max-width:1440px;margin:0 auto;padding:70px 20px 40px}
+.footer-grid{display:grid;gap:44px}
+@media(min-width:860px){.footer-grid{grid-template-columns:1.8fr 1fr 1fr 1.4fr}}
+.footer-brand .logo{font-size:1.3rem;margin-bottom:12px;text-align:left}
+.footer-brand p{color:var(--text-2);font-size:.92rem;max-width:280px;line-height:1.6}
+.footer-title{font-weight:550;margin-bottom:14px;font-size:.88rem;letter-spacing:.06em;text-transform:uppercase;color:var(--text-2)}
+.footer-links{list-style:none;display:grid;gap:10px;font-size:.93rem;color:var(--text-2)}
+.footer-links a:hover{color:var(--text)}
+.newsletter{display:flex;gap:8px;margin-top:12px}
+.newsletter input{flex:1;padding:12px 16px;border:1px solid var(--border);background:var(--bg-2);border-radius:999px;font-size:.92rem;outline:none;color:var(--text)}
+.newsletter input:focus{border-color:var(--text);background:var(--bg)}
+.newsletter button{padding:12px 20px;white-space:nowrap}
+.footer-bottom{margin-top:52px;padding-top:24px;border-top:1px solid var(--border);display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;color:var(--text-2);font-size:.85rem}
+
+.toast{
+  position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);
+  background:var(--text);color:var(--bg);padding:12px 18px;border-radius:999px;font-size:.9rem;
+  opacity:0;pointer-events:none;transition:all .35s;z-index:80;box-shadow:var(--shadow);white-space:nowrap
+}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+
+.fade-in{opacity:0;transform:translateY(10px);animation:fade .7s forwards}
+@keyframes fade{to{opacity:1;transform:translateY(0)}}
+</style>
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <div style="display:flex;align-items:center">
+      <button class="icon-btn" id="menuBtn" aria-label="Menu">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+      </button>
+    </div>
+    <a href="#" class="logo">MINAL</a>
+    <div class="header-actions">
+      <button class="icon-btn" id="searchToggle" aria-label="Search">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+      </button>
+      <button class="icon-btn" id="themeToggle" aria-label="Toggle theme">
+        <svg id="themeIcon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+      </button>
+      <button class="icon-btn" id="cartBtn" aria-label="Cart">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M6 6h15l-1.5 9h-12z"></path><path d="M6 6l-1-3H3"></path><circle cx="9" cy="20" r="1.3"></circle><circle cx="17" cy="20" r="1.3"></circle></svg>
+        <span class="cart-count" id="cartCount">0</span>
+      </button>
+    </div>
+  </div>
+  <div class="search-wrap" id="searchWrap">
+    <input type="search" id="searchInput" placeholder="Search essentials…">
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <h1 class="fade-in">Essentials, Elevated</h1>
+    <p class="fade-in" style="animation-delay:.08s">Thoughtfully designed pieces for everyday living. Neutral tones, premium materials, quiet details.</p>
+    <button class="btn btn-primary fade-in" style="animation-delay:.16s" id="shopBtn">Shop New In
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 5l7 7-7 7"></path></svg>
+    </button>
+  </section>
+
+  <section class="categories">
+    <div class="chips" id="chips">
+      <button class="chip active" data-cat="All">All</button>
+      <button class="chip" data-cat="Apparel">Apparel</button>
+      <button class="chip" data-cat="Footwear">Footwear</button>
+      <button class="chip" data-cat="Accessories">Accessories</button>
+      <button class="chip" data-cat="Home">Home</button>
+    </div>
+  </section>
+
+  <section class="products-section" id="productsSec">
+    <div class="product-grid" id="productGrid">
+    <article class="product-card fade-in" style="animation-delay:0ms" data-id="1">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Oversized Tee" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Oversized Tee</div>
+        <div class="product-price">₹1,299</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:35ms" data-id="2">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1578768079052-aa76e52ff102?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Minimal Hoodie" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Minimal Hoodie</div>
+        <div class="product-price">₹2,499</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:70ms" data-id="3">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1596755094514-f87e34085b2c?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Linen Shirt" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Linen Shirt</div>
+        <div class="product-price">₹2,199</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:105ms" data-id="4">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Wool Trousers" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Wool Trousers</div>
+        <div class="product-price">₹3,499</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:140ms" data-id="5">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1560343090-f0409e92791a?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Leather Sneakers" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Leather Sneakers</div>
+        <div class="product-price">₹4,999</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:175ms" data-id="6">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1614252235316-8c857d38b148?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Suede Loafers" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Suede Loafers</div>
+        <div class="product-price">₹5,499</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:210ms" data-id="7">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1576871337622-98d48d1cf531?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Wool Cap" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Wool Cap</div>
+        <div class="product-price">₹899</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:245ms" data-id="8">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1590874103328-eac38a683ce7?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Canvas Tote" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Canvas Tote</div>
+        <div class="product-price">₹1,199</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:280ms" data-id="9">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1608256246200-53e635b5b65f?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Cashmere Scarf" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Cashmere Scarf</div>
+        <div class="product-price">₹2,799</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:315ms" data-id="10">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1624222243971-f8c108b44b01?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Leather Belt" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Leather Belt</div>
+        <div class="product-price">₹1,499</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:350ms" data-id="11">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1514228742587-6b1558fcf93a?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Ceramic Mug Set" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Ceramic Mug Set</div>
+        <div class="product-price">₹1,799</div>
+      </div>
+    </article>
+  
+    <article class="product-card fade-in" style="animation-delay:385ms" data-id="12">
+      <div class="product-image-wrap">
+        <img src="https://images.unsplash.com/photo-1578500351865-d6c3706f46bc?q=80&amp;w=800&amp;auto=format&amp;fit=crop" alt="Stoneware Bowl" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"></path></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">Stoneware Bowl</div>
+        <div class="product-price">₹1,249</div>
+      </div>
+    </article>
+  </div>
+  </section>
+
+  <section class="features">
+    <div class="feature"><h3>Free shipping over ₹2,000</h3><p>Delivered in 3–5 days across India</p></div>
+    <div class="feature"><h3>30-day returns</h3><p>Easy exchanges, no questions</p></div>
+    <div class="feature"><h3>Secure checkout</h3><p>UPI, Cards, Netbanking &amp; COD</p></div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="footer-grid">
+    <div class="footer-brand">
+      <div class="logo">MINAL</div>
+      <p>Essentials, elevated. Timeless design for modern living, crafted slowly in small batches.</p>
+    </div>
+    <div>
+      <div class="footer-title">Shop</div>
+      <ul class="footer-links">
+        <li><a href="#">New In</a></li>
+        <li><a href="#">Apparel</a></li>
+        <li><a href="#">Footwear</a></li>
+        <li><a href="#">Home Objects</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer-title">Info</div>
+      <ul class="footer-links">
+        <li><a href="#">About</a></li>
+        <li><a href="#">Journal</a></li>
+        <li><a href="#">Care Guide</a></li>
+        <li><a href="#">Contact</a></li>
+      </ul>
+    </div>
+    <div>
+      <div class="footer-title">Join us</div>
+      <p style="color:var(--text-2);font-size:.92rem">Get 10% off your first order.</p>
+      <form class="newsletter" id="newsletter">
+        <input type="email" placeholder="Email address" required="">
+        <button class="btn btn-primary" type="submit">Join</button>
+      </form>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <span>© 2025 MINAL</span>
+    <span>Design studio — Bengaluru, IN</span>
+  </div>
+</footer>
+
+<!-- Drawers -->
+<div class="overlay" id="overlay"></div>
+
+<aside class="drawer drawer-left" id="navDrawer" aria-hidden="true">
+  <div class="drawer-header">
+    <div class="drawer-title">Menu</div>
+    <button class="icon-btn" data-close="nav"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
+  </div>
+  <div class="drawer-body">
+    <nav style="display:flex;flex-direction:column;gap:22px;font-size:1.08rem">
+      <a href="#">New In</a>
+      <a href="#">Apparel</a>
+      <a href="#">Footwear</a>
+      <a href="#">Accessories</a>
+      <a href="#">Home</a>
+      <a href="#">Our Story</a>
+    </nav>
+  </div>
+</aside>
+
+<aside class="drawer" id="productDrawer" aria-hidden="true">
+  <div class="drawer-header">
+    <div class="drawer-title">Product</div>
+    <button class="icon-btn" data-close="product"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
+  </div>
+  <div class="drawer-body" id="productBody"></div>
+</aside>
+
+<aside class="drawer" id="cartDrawer" aria-hidden="true">
+  <div class="drawer-header">
+    <div class="drawer-title">Cart</div>
+    <button class="icon-btn" data-close="cart"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M18 6L6 18M6 6l12 12"></path></svg></button>
+  </div>
+  <div class="drawer-body" id="cartBody"><div class="cart-empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M6 6h15l-1.5 9h-12z"></path><path d="M6 6l-1-3H3"></path></svg>
+      <p>Your cart is empty</p>
+      <button class="btn btn-ghost" style="margin-top:16px" onclick="closeDrawer(cartDrawer)">Continue Shopping</button>
+    </div></div>
+  <div class="drawer-footer" id="cartFooter"></div>
+</aside>
+
+<div class="toast" id="toast">Added to cart</div>
+
+<script>
+const products = [
+  {id:1,name:"Oversized Tee",price:1299,category:"Apparel",image:"https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?q=80&w=800&auto=format&fit=crop",description:"Heavyweight 240gsm organic cotton. Relaxed fit with dropped shoulder. Garment-dyed for a soft, lived-in feel.",sizes:["XS","S","M","L","XL"]},
+  {id:2,name:"Minimal Hoodie",price:2499,category:"Apparel",image:"https://images.unsplash.com/photo-1578768079052-aa76e52ff102?q=80&w=800&auto=format&fit=crop",description:"Brushed fleece interior, clean exterior. No logos, just perfect proportions and a substantial hand-feel.",sizes:["S","M","L","XL"]},
+  {id:3,name:"Linen Shirt",price:2199,category:"Apparel",image:"https://images.unsplash.com/photo-1596755094514-f87e34085b2c?q=80&w=800&auto=format&fit=crop",description:"Breathable European flax linen. Unstructured collar, single pocket. Softens beautifully with wear.",sizes:["S","M","L","XL"]},
+  {id:4,name:"Wool Trousers",price:3499,category:"Apparel",image:"https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?q=80&w=800&auto=format&fit=crop",description:"Mid-weight wool blend with a natural drape. Tapered leg, double pleat, concealed closure.",sizes:["28","30","32","34"]},
+  {id:5,name:"Leather Sneakers",price:4999,category:"Footwear",image:"https://images.unsplash.com/photo-1560343090-f0409e92791a?q=80&w=800&auto=format&fit=crop",description:"Full-grain leather, cushioned cork insole. Margom sole. Designed to age gracefully.",sizes:["7","8","9","10","11"]},
+  {id:6,name:"Suede Loafers",price:5499,category:"Footwear",image:"https://images.unsplash.com/photo-1614252235316-8c857d38b148?q=80&w=800&auto=format&fit=crop",description:"Soft unlined suede, hand-stitched apron. Leather sole with rubber insert.",sizes:["7","8","9","10","11"]},
+  {id:7,name:"Wool Cap",price:899,category:"Accessories",image:"https://images.unsplash.com/photo-1576871337622-98d48d1cf531?q=80&w=800&auto=format&fit=crop",description:"Merino wool blend, minimal 6-panel crown. Adjustable leather strap.",sizes:["One Size"]},
+  {id:8,name:"Canvas Tote",price:1199,category:"Accessories",image:"https://images.unsplash.com/photo-1590874103328-eac38a683ce7?q=80&w=800&auto=format&fit=crop",description:"12oz organic cotton canvas. Reinforced handles, interior pocket. Fits 15\" laptop.",sizes:null},
+  {id:9,name:"Cashmere Scarf",price:2799,category:"Accessories",image:"https://images.unsplash.com/photo-1608256246200-53e635b5b65f?q=80&w=800&auto=format&fit=crop",description:"Grade-A Mongolian cashmere, 180x70cm. Lightweight warmth with a dry hand.",sizes:null},
+  {id:10,name:"Leather Belt",price:1499,category:"Accessories",image:"https://images.unsplash.com/photo-1624222243971-f8c108b44b01?q=80&w=800&auto=format&fit=crop",description:"Vegetable-tanned full grain leather. Solid brass buckle. Made to patina.",sizes:["S","M","L"]},
+  {id:11,name:"Ceramic Mug Set",price:1799,category:"Home",image:"https://images.unsplash.com/photo-1514228742587-6b1558fcf93a?q=80&w=800&auto=format&fit=crop",description:"Set of two wheel-thrown mugs. Matte stone glaze, 320ml. Microwave safe.",sizes:null},
+  {id:12,name:"Stoneware Bowl",price:1249,category:"Home",image:"https://images.unsplash.com/photo-1578500351865-d6c3706f46bc?q=80&w=800&auto=format&fit=crop",description:"Hand-finished stoneware serving bowl. Natural ash glaze variation.",sizes:null},
+];
+
+const $ = s => document.querySelector(s);
+const grid = $('#productGrid');
+const chips = document.querySelectorAll('.chip');
+const cartCount = $('#cartCount');
+const overlay = $('#overlay');
+const productDrawer = $('#productDrawer');
+const cartDrawer = $('#cartDrawer');
+const navDrawer = $('#navDrawer');
+const productBody = $('#productBody');
+const cartBody = $('#cartBody');
+const cartFooter = $('#cartFooter');
+const searchWrap = $('#searchWrap');
+const searchInput = $('#searchInput');
+const toast = $('#toast');
+
+let currentCat = 'All';
+let searchTerm = '';
+let cart = JSON.parse(localStorage.getItem('minal-cart')||'[]');
+let activeProduct = null;
+let selectedSize = null;
+let qty = 1;
+
+const fmt = n => '₹' + n.toLocaleString('en-IN');
+
+function renderProducts(){
+  const filtered = products.filter(p => 
+    (currentCat==='All'||p.category===currentCat) && 
+    (!searchTerm || p.name.toLowerCase().includes(searchTerm.toLowerCase()))
+  );
+  grid.innerHTML = filtered.map((p,i)=>`
+    <article class="product-card fade-in" style="animation-delay:${i*35}ms" data-id="${p.id}">
+      <div class="product-image-wrap">
+        <img src="${p.image}" alt="${p.name}" loading="lazy">
+        <button class="quick-add" aria-label="Quick add">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+      <div class="product-info">
+        <div class="product-name">${p.name}</div>
+        <div class="product-price">${fmt(p.price)}</div>
+      </div>
+    </article>
+  `).join('');
+  
+  grid.querySelectorAll('.product-card').forEach(card=>{
+    const id = +card.dataset.id;
+    card.addEventListener('click', e=>{
+      if(e.target.closest('.quick-add')) return;
+      openProduct(id);
+    });
+    card.querySelector('.quick-add').addEventListener('click', e=>{
+      e.stopPropagation();
+      quickAdd(id);
+    });
+  });
+}
+
+function openProduct(id){
+  activeProduct = products.find(p=>p.id===id);
+  selectedSize = activeProduct.sizes ? activeProduct.sizes[0] : null;
+  qty = 1;
+  productBody.innerHTML = `
+    <div class="product-drawer-img"><img src="${activeProduct.image}" alt="${activeProduct.name}"></div>
+    <div class="pd-name">${activeProduct.name}</div>
+    <div class="pd-price">${fmt(activeProduct.price)}</div>
+    <div class="pd-desc">${activeProduct.description}</div>
+    ${activeProduct.sizes ? `
+      <div class="option-label">Size</div>
+      <div class="size-selector" id="sizeSel">
+        ${activeProduct.sizes.map(s=>`<button class="size-btn ${s===selectedSize?'active':''}" data-size="${s}">${s}</button>`).join('')}
+      </div>` : ''}
+    <div class="qty-row">
+      <div class="option-label" style="margin:0">Quantity</div>
+      <div class="qty-selector">
+        <button class="qty-btn" id="qMinus"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+        <div class="qty-value" id="qVal">1</div>
+        <button class="qty-btn" id="qPlus"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+      </div>
+    <button class="btn btn-primary" id="addToCartBtn" style="width:100%;justify-content:center;margin-top:10px">Add to Cart — ${fmt(activeProduct.price)}</button>
+  `;
+  openDrawer(productDrawer);
+  
+  if(activeProduct.sizes){
+    productBody.querySelectorAll('.size-btn').forEach(b=>{
+      b.addEventListener('click',()=>{
+        productBody.querySelectorAll('.size-btn').forEach(x=>x.classList.remove('active'));
+        b.classList.add('active');
+        selectedSize = b.dataset.size;
+      });
+    });
+  }
+  $('#qMinus').onclick = ()=>{ qty = Math.max(1, qty-1); $('#qVal').textContent = qty; updateAddBtn(); };
+  $('#qPlus').onclick = ()=>{ qty++; $('#qVal').textContent = qty; updateAddBtn(); };
+  $('#addToCartBtn').onclick = ()=> addToCart(activeProduct.id, selectedSize, qty);
+}
+
+function updateAddBtn(){
+  const btn = $('#addToCartBtn');
+  if(btn) btn.textContent = `Add to Cart — ${fmt(activeProduct.price * qty)}`;
+}
+
+function quickAdd(id){
+  const p = products.find(x=>x.id===id);
+  addToCart(id, p.sizes? p.sizes[0] : null, 1, true);
+}
+
+function addToCart(id, size, quantity, quick=false){
+  const p = products.find(x=>x.id===id);
+  const key = id + '|' + (size||'');
+  const existing = cart.find(i=>i.key===key);
+  if(existing){ existing.qty += quantity; }
+  else { cart.push({key, id, size, qty:quantity, price:p.price, name:p.name, image:p.image}); }
+  saveCart();
+  updateCartUI();
+  showToast(`${p.name} added`);
+  if(!quick){ closeDrawer(productDrawer); openDrawer(cartDrawer); }
+}
+
+function saveCart(){ localStorage.setItem('minal-cart', JSON.stringify(cart)); }
+
+function updateCartUI(){
+  const totalQty = cart.reduce((s,i)=>s+i.qty,0);
+  cartCount.textContent = totalQty;
+  cartCount.classList.toggle('show', totalQty>0);
+  cartCount.classList.add('bump'); setTimeout(()=>cartCount.classList.remove('bump'),400);
+  
+  if(cart.length===0){
+    cartBody.innerHTML = `<div class="cart-empty">
+      <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M6 6h15l-1.5 9h-12z"/><path d="M6 6l-1-3H3"/></svg>
+      <p>Your cart is empty</p>
+      <button class="btn btn-ghost" style="margin-top:16px" onclick="closeDrawer(cartDrawer)">Continue Shopping</button>
+    </div>`;
+    cartFooter.innerHTML = '';
+    return;
+  }
+  cartBody.innerHTML = `<div class="cart-items">${
+    cart.map((item,idx)=>`
+      <div class="cart-item">
+        <div class="cart-item-img"><img src="${item.image}" alt=""></div>
+        <div class="cart-item-details">
+          <h4>${item.name}</h4>
+          <div class="cart-item-meta">${item.size?`Size ${item.size} • `:''}Qty ${item.qty}</div>
+          <button class="cart-item-remove" data-idx="${idx}">Remove</button>
+        </div>
+        <div class="cart-item-price">${fmt(item.price * item.qty)}</div>
+      </div>
+    `).join('')
+  }</div>`;
+  
+  cartBody.querySelectorAll('.cart-item-remove').forEach(b=>{
+    b.onclick = ()=>{
+      cart.splice(+b.dataset.idx,1);
+      saveCart(); updateCartUI();
+    };
+  });
+  
+  const subtotal = cart.reduce((s,i)=>s+i.price*i.qty,0);
+  const shipping = subtotal>2000?0:149;
+  cartFooter.innerHTML = `
+    <div class="subtotal"><span>Subtotal</span><span class="subtotal-value">${fmt(subtotal)}</span></div>
+    <div style="font-size:.85rem;color:var(--text-2);margin:-8px 0 16px">${shipping===0?'Free shipping':'Shipping calculated at checkout'}</div>
+    <button class="btn btn-primary" style="width:100%;justify-content:center" id="checkoutBtn">Checkout</button>
+    <button class="btn btn-ghost" style="width:100%;justify-content:center;margin-top:8px" onclick="closeDrawer(cartDrawer)">Continue shopping</button>
+  `;
+  $('#checkoutBtn').onclick = ()=>{
+    showToast('Checkout demo — thank you!');
+    cart = []; saveCart(); updateCartUI(); closeDrawer(cartDrawer);
+  };
+}
+
+function openDrawer(el){ el.classList.add('open'); overlay.classList.add('show'); document.body.style.overflow='hidden'; }
+function closeDrawer(el){ el.classList.remove('open'); if(!document.querySelector('.drawer.open')){ overlay.classList.remove('show'); document.body.style.overflow=''; }}
+
+function showToast(msg){
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(()=>toast.classList.remove('show'),1800);
+}
+
+// Events
+chips.forEach(ch=>ch.addEventListener('click',()=>{
+  chips.forEach(c=>c.classList.remove('active'));
+  ch.classList.add('active');
+  currentCat = ch.dataset.cat;
+  renderProducts();
+  window.scrollTo({top:$('#productsSec').offsetTop - 80, behavior:'smooth'});
+}));
+
+$('#shopBtn').onclick = ()=> document.getElementById('productsSec').scrollIntoView({behavior:'smooth'});
+
+$('#cartBtn').onclick = ()=> openDrawer(cartDrawer);
+$('#menuBtn').onclick = ()=> openDrawer(navDrawer);
+$('#searchToggle').onclick = ()=>{
+  searchWrap.classList.toggle('open');
+  if(searchWrap.classList.contains('open')) setTimeout(()=>searchInput.focus(),200);
+};
+searchInput.addEventListener('input', e=>{
+  searchTerm = e.target.value;
+  currentCat = 'All'; chips.forEach(c=>c.classList.toggle('active', c.dataset.cat==='All'));
+  renderProducts();
+});
+
+document.querySelectorAll('[data-close]').forEach(b=>{
+  b.onclick = ()=>{
+    const t = b.dataset.close;
+    if(t==='product') closeDrawer(productDrawer);
+    if(t==='cart') closeDrawer(cartDrawer);
+    if(t==='nav') closeDrawer(navDrawer);
+  };
+});
+overlay.onclick = ()=>{ [productDrawer,cartDrawer,navDrawer].forEach(closeDrawer); };
+
+// Theme
+const themeToggle = $('#themeToggle');
+const themeIcon = $('#themeIcon');
+function setTheme(dark){
+  document.documentElement.classList.toggle('dark', dark);
+  themeIcon.innerHTML = dark 
+    ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>' 
+    : '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>';
+  localStorage.setItem('minal-theme', dark?'dark':'light');
+}
+const savedTheme = localStorage.getItem('minal-theme');
+setTheme(savedTheme ? savedTheme==='dark' : window.matchMedia('(prefers-color-scheme: dark)').matches);
+themeToggle.onclick = ()=> setTheme(!document.documentElement.classList.contains('dark'));
+
+// Newsletter
+$('#newsletter').addEventListener('submit', e=>{
+  e.preventDefault();
+  showToast('Welcome to MINAL — 10% off code: WELCOME10');
+  e.target.reset();
+});
+
+// Init
+renderProducts();
+updateCartUI();
+</script>
+<script>(function(){document.addEventListener("click",function(e){var a=e.target.closest("[data-product-id]");if(!a)return;e.preventDefault();var pid=a.getAttribute("data-product-id");if(pid)parent.postMessage({type:"ecto-artifact-link-click",productId:pid},"*")})})();</script>
+
+</body></html>
